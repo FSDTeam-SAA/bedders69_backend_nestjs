@@ -61,4 +61,7 @@ production-env.md
 deployment-checklist.md
 mvp-test-coverage-gaps.md
 gstack_skill_cheatsheet.md
+
+# env files (secrets) - restored after malware removed the rule
+!.env.example
 config.bat

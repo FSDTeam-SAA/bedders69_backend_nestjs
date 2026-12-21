@@ -8,13 +8,18 @@ import {
   Param,
   Patch,
   Post,
+  Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
+import type { Request } from 'express';
+import { USER_ROLES } from '../user/entities/user.entity';
 import {
   ApiBearerAuth,
   ApiBody,
   ApiOperation,
   ApiParam,
+  ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
 import AuthGuard from 'src/app/middlewares/auth.guard';
@@ -44,10 +49,23 @@ export class MembershipPlanController {
     };
   }
 
+  @Get('my-membership')
+  @ApiOperation({ summary: "Get the signed-in user's current membership" })
+  @ApiBearerAuth('access-token')
+  @UseGuards(AuthGuard(...USER_ROLES))
+  async getMyMembership(@Req() req: Request) {
+    const result = await this.membershipPlanService.getMyMembership(req.user!.id);
+    return {
+      message: result ? 'Current membership retrieved' : 'No active membership',
+      data: result,
+    };
+  }
+
   @Get()
-  @ApiOperation({ summary: 'Get all membership plans' })
-  async findAll() {
-    const result = await this.membershipPlanService.findAll();
+  @ApiOperation({ summary: 'Get membership plans (optionally for one account type)' })
+  @ApiQuery({ name: 'audience', required: false, example: 'care_company' })
+  async findAll(@Query('audience') audience?: string) {
+    const result = await this.membershipPlanService.findAll(audience);
 
     return {
       message: 'Membership plans retrieved successfully',

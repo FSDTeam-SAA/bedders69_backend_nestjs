@@ -1,4 +1,5 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { storeDocument } from '../../helpers/documentUpload';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { IFilterParams } from 'src/app/helpers/pick';
@@ -24,7 +25,16 @@ export class JobApplicationService {
     private readonly notificationService: NotificationService,
   ) {}
 
-  async applyToJob(carerUserId: string, jobId: string, coverLetter?: string) {
+  async applyToJob(
+    carerUserId: string,
+    jobId: string,
+    coverLetter?: string,
+    extra: {
+      expectedSalary?: string;
+      availableFrom?: string;
+      cv?: Express.Multer.File;
+    } = {},
+  ) {
     const user = await this.userModel.findById(carerUserId).lean();
     if (!user) {
       throw new HttpException('User not found', HttpStatus.NOT_FOUND);
@@ -67,9 +77,21 @@ export class JobApplicationService {
       );
     }
 
+    const cv = extra.cv ? await storeDocument(extra.cv) : undefined;
+    const availableFrom = extra.availableFrom
+      ? new Date(extra.availableFrom)
+      : undefined;
+
     const application = await this.jobApplicationModel.create({
       jobId,
       carerUserId,
+      cvUrl: cv?.url,
+      cvFileName: cv?.name,
+      expectedSalary: extra.expectedSalary?.trim() || undefined,
+      availableFrom:
+        availableFrom && !Number.isNaN(availableFrom.getTime())
+          ? availableFrom
+          : undefined,
       organizationUserId: job.organizationUserId,
       name: user.fullName || user.email,
       role: (user as any).roleTitle || job.title || 'Care Assistant',

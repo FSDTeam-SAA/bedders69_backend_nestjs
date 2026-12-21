@@ -84,18 +84,21 @@ export class AuthService {
   }
 
   async register(CreateAuthDto: CreateAuthDto) {
+    // Public sign-up can never create an admin or choose its own status:
+    // admins are created by other admins, and new business accounts wait for approval.
+    if (CreateAuthDto.role === 'admin') {
+      throw new HttpException('This account type cannot be registered', 403);
+    }
     const user = await this.userModel.findOne({ email: CreateAuthDto.email });
     if (user) {
       throw new HttpException('User already exists', 400);
     }
     const defaultStatus: UserStatus =
-      (CreateAuthDto.status as UserStatus) ||
-      (CreateAuthDto.role === 'admin' || CreateAuthDto.role === 'family'
-        ? 'active'
-        : 'pending');
+      CreateAuthDto.role === 'family' ? 'active' : 'pending';
 
+    const { status: _ignoredStatus, ...signupData } = CreateAuthDto;
     const newUser = await this.userModel.create({
-      ...CreateAuthDto,
+      ...signupData,
       status: defaultStatus,
     });
 
@@ -113,9 +116,7 @@ export class AuthService {
           nameParts.slice(1).join(' ') ||
           '';
         const careName =
-          newUser.fullName ||
-          `${firstName} ${lastName}`.trim() ||
-          'Carer Name';
+          newUser.fullName || `${firstName} ${lastName}`.trim() || 'Carer Name';
 
         await this.careModel.create({
           userId: newUser._id,
@@ -152,8 +153,7 @@ export class AuthService {
           (newUser as any).website ||
           '';
 
-        const logo =
-          CreateAuthDto.logoUrl || CreateAuthDto.logo || '';
+        const logo = CreateAuthDto.logoUrl || CreateAuthDto.logo || '';
         const banner =
           CreateAuthDto.bannerUrl || CreateAuthDto.coverPhoto || '';
 
@@ -165,6 +165,9 @@ export class AuthService {
           address: newUser.address || '',
           postCode: (newUser as any).postCode || '',
           registerNumber: regNum,
+          cqcRegistrationNumber:
+            CreateAuthDto.cqcRegistrationNumber || undefined,
+          organizationType: CreateAuthDto.organizationType || 'care_company',
           websiteLink: web,
           logo: logo,
           coverPhoto: banner,
@@ -189,8 +192,7 @@ export class AuthService {
           CreateAuthDto.websiteLink ||
           (newUser as any).website ||
           '';
-        const logo =
-          CreateAuthDto.logoUrl || CreateAuthDto.logo || '';
+        const logo = CreateAuthDto.logoUrl || CreateAuthDto.logo || '';
         const banner =
           CreateAuthDto.bannerUrl || CreateAuthDto.coverPhoto || '';
 
@@ -256,20 +258,14 @@ export class AuthService {
       status: status as string | undefined,
     });
 
-    const accessToken = this.jwtService.sign(
-      tokenPayload,
-      {
-        secret: config.jwt.accessTokenSecret,
-        expiresIn: config.jwt.accessTokenExpires as any,
-      } as jwt.JwtSignOptions,
-    );
-    const refreshToken = this.jwtService.sign(
-      tokenPayload,
-      {
-        secret: config.jwt.refreshTokenSecret,
-        expiresIn: config.jwt.refreshTokenExpires as any,
-      } as jwt.JwtSignOptions,
-    );
+    const accessToken = this.jwtService.sign(tokenPayload, {
+      secret: config.jwt.accessTokenSecret,
+      expiresIn: config.jwt.accessTokenExpires as any,
+    } as jwt.JwtSignOptions);
+    const refreshToken = this.jwtService.sign(tokenPayload, {
+      secret: config.jwt.refreshTokenSecret,
+      expiresIn: config.jwt.refreshTokenExpires as any,
+    } as jwt.JwtSignOptions);
     this.setRefreshTokenCookie(res, refreshToken);
 
     return { accessToken, user: safeUser };

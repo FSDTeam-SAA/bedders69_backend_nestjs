@@ -14,6 +14,12 @@ import {
   EntitlementSchema,
 } from '../entitlement/entities/entitlement.entity';
 
+import { Payment, PaymentSchema } from '../payment/entities/payment.entity';
+import {
+  MembershipPlan,
+  MembershipPlanSchema,
+} from '../membership-plan/entities/membership-plan.entity';
+
 @Module({
   imports: [
     MongooseModule.forFeature([
@@ -22,6 +28,8 @@ import {
       { name: JobAuditLog.name, schema: JobAuditLogSchema },
       { name: User.name, schema: UserSchema },
       { name: Entitlement.name, schema: EntitlementSchema },
+      { name: Payment.name, schema: PaymentSchema },
+      { name: MembershipPlan.name, schema: MembershipPlanSchema },
     ]),
   ],
   controllers: [JobController],

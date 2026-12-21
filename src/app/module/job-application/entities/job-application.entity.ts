@@ -63,6 +63,18 @@ export class JobApplication {
   @Prop({ trim: true })
   coverLetter?: string;
 
+  @Prop({ trim: true })
+  cvUrl?: string;
+
+  @Prop({ trim: true })
+  cvFileName?: string;
+
+  @Prop({ trim: true })
+  expectedSalary?: string;
+
+  @Prop()
+  availableFrom?: Date;
+
   @Prop({
     type: String,
     enum: JOB_APPLICATION_STATUSES,

@@ -1,12 +1,21 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
   IsEmail,
+  IsIn,
   IsEnum,
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   MinLength,
 } from 'class-validator';
+import { Transform } from 'class-transformer';
+import {
+  CQC_NUMBER_MESSAGE,
+  CQC_NUMBER_PATTERN,
+  normalizeCqcNumber,
+  ORGANIZATION_TYPES,
+} from '../../../helpers/cqc';
 import { USER_ROLES } from '../../user/entities/user.entity';
 import type { UserRole } from '../../user/entities/user.entity';
 
@@ -111,6 +120,19 @@ export class CreateAuthDto {
   @IsOptional()
   @IsString()
   coverPhoto?: string;
+
+  @ApiProperty({ required: false, example: '1-101234567' })
+  @Transform(({ value }) => normalizeCqcNumber(value) || undefined)
+  @IsOptional()
+  @Matches(CQC_NUMBER_PATTERN, { message: CQC_NUMBER_MESSAGE })
+  cqcRegistrationNumber?: string;
+
+  @ApiProperty({ required: false, enum: ORGANIZATION_TYPES })
+  @IsOptional()
+  @IsIn([...ORGANIZATION_TYPES], {
+    message: `organizationType must be one of: ${ORGANIZATION_TYPES.join(', ')}`,
+  })
+  organizationType?: string;
 }
 
 export class LoginAuthDto {

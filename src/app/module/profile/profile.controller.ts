@@ -7,12 +7,17 @@ import {
   Param,
   Patch,
   Post,
+  Delete,
   Req,
+  UploadedFiles,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FilesInterceptor } from '@nestjs/platform-express';
 import {
   ApiBearerAuth,
   ApiBody,
+  ApiConsumes,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -24,6 +29,8 @@ import {
 import type { Request } from 'express';
 import pick from 'src/app/helpers/pick';
 import AuthGuard from '../../middlewares/auth.guard';
+import { documentUploadConfig } from '../../helpers/documentUpload';
+import { USER_ROLES } from '../user/entities/user.entity';
 import { AdminProfileActionDto } from './dto/admin-profile-action.dto';
 import { CreateOrganizationProfileDto } from './dto/create-organization-profile.dto';
 import { UpdateOrganizationProfileDto } from './dto/update-organization-profile.dto';
@@ -38,12 +45,17 @@ export class ProfileController {
   @ApiOperation({ summary: 'Search public care company directory' })
   @ApiQuery({ name: 'search', required: false, type: String })
   @ApiQuery({ name: 'postCode', required: false, type: String })
+  @ApiQuery({
+    name: 'organizationType',
+    required: false,
+    enum: ['care_company', 'care_home', 'nursing_home'],
+  })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiOkResponse({ description: 'Care companies fetched successfully' })
   @HttpCode(HttpStatus.OK)
   async searchCareCompanies(@Req() req: Request) {
-    const filters = pick(req.query, ['search', 'postCode']);
+    const filters = pick(req.query, ['search', 'postCode', 'organizationType']);
     const options = pick(req.query, ['limit', 'page', 'sortBy', 'sortOrder']);
     const result = await this.profileService.searchCareCompanies(
       filters,
@@ -402,6 +414,58 @@ export class ProfileController {
       message: 'Service provider profile updated successfully',
       data: result,
     };
+  }
+
+  @Post('verification-documents')
+  @ApiBearerAuth('access-token')
+  @UseGuards(AuthGuard(...USER_ROLES))
+  @ApiOperation({ summary: 'Upload registration / verification documents' })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        documents: { type: 'array', items: { type: 'string', format: 'binary' } },
+      },
+    },
+  })
+  @UseInterceptors(FilesInterceptor('documents', 10, documentUploadConfig))
+  @HttpCode(HttpStatus.CREATED)
+  async uploadVerificationDocuments(
+    @Req() req: Request,
+    @UploadedFiles() files: Express.Multer.File[],
+  ) {
+    const result = await this.profileService.addVerificationDocuments(
+      req.user!.id,
+      files || [],
+    );
+    return { message: 'Documents uploaded successfully', data: result };
+  }
+
+  @Get('verification-documents')
+  @ApiBearerAuth('access-token')
+  @UseGuards(AuthGuard(...USER_ROLES))
+  @ApiOperation({ summary: 'List my verification documents' })
+  async getMyVerificationDocuments(@Req() req: Request) {
+    const result = await this.profileService.getVerificationDocuments(
+      req.user!.id,
+    );
+    return { message: 'Documents retrieved successfully', data: result };
+  }
+
+  @Delete('verification-documents/:documentId')
+  @ApiBearerAuth('access-token')
+  @UseGuards(AuthGuard(...USER_ROLES))
+  @ApiOperation({ summary: 'Remove one of my verification documents' })
+  async removeVerificationDocument(
+    @Req() req: Request,
+    @Param('documentId') documentId: string,
+  ) {
+    const result = await this.profileService.removeVerificationDocument(
+      req.user!.id,
+      documentId,
+    );
+    return { message: 'Document removed', data: result };
   }
 
   @Get('admin/get-profiles')

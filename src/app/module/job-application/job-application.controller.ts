@@ -10,6 +10,10 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiConsumes } from '@nestjs/swagger';
+import { UploadedFile, UseInterceptors } from '@nestjs/common';
+import { documentUploadConfig } from '../../helpers/documentUpload';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -40,7 +44,9 @@ export class JobApplicationController {
   @UseGuards(AuthGuard('carer'))
   @ApiOperation({ summary: 'Apply to a job' })
   @ApiParam({ name: 'jobId', type: String, description: 'Job ID' })
+  @ApiConsumes('multipart/form-data', 'application/json')
   @ApiBody({ type: ApplyToJobDto })
+  @UseInterceptors(FileInterceptor('cv', documentUploadConfig))
   @ApiOkResponse({ description: 'Application submitted successfully' })
   @ApiNotFoundResponse({ description: 'Job not found' })
   @ApiUnauthorizedResponse({ description: 'Unauthorized' })
@@ -49,11 +55,13 @@ export class JobApplicationController {
     @Param('jobId') jobId: string,
     @Req() req: Request,
     @Body() dto: ApplyToJobDto,
+    @UploadedFile() cv?: Express.Multer.File,
   ) {
     const result = await this.jobApplicationService.applyToJob(
       req.user!.id,
       jobId,
       dto.coverLetter,
+      { expectedSalary: dto.expectedSalary, availableFrom: dto.availableFrom, cv },
     );
     return { message: 'Application submitted successfully', data: result };
   }

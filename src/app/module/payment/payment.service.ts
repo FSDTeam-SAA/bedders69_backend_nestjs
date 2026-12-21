@@ -18,6 +18,10 @@ import Stripe from 'stripe';
 import config from 'src/app/config';
 import { IFilterParams } from 'src/app/helpers/pick';
 import paginationHelper, { IOptions } from 'src/app/helpers/pagenation';
+import {
+  findActiveMembership,
+  stripeIntervalFor,
+} from 'src/app/helpers/membership';
 
 @Injectable()
 export class PaymentService {
@@ -99,7 +103,7 @@ export class PaymentService {
 
     const paymentIntent = await stripe.paymentIntents.create({
       amount: amountInCents,
-      currency: 'usd',
+      currency: 'gbp',
       payment_method_types: ['card'],
       receipt_email: user.email,
       metadata: {
@@ -266,7 +270,7 @@ export class PaymentService {
 
     const paymentIntent = await stripe.paymentIntents.create({
       amount: amountInCents,
-      currency: 'usd',
+      currency: 'gbp',
       payment_method_types: ['card'],
       receipt_email: user.email,
       metadata: {
@@ -312,12 +316,10 @@ export class PaymentService {
     if (!plan) throw new HttpException('Membership plan not found', 404);
     if (plan.price <= 0) throw new HttpException('Free plans do not require checkout', 400);
 
-    const existingPayment = await this.paymentModel.findOne({
-      user: user._id,
-      membershipPlan: plan._id,
-      status: 'completed',
-    });
-    if (existingPayment) throw new HttpException('You already have this membership plan', 400);
+    const current = await findActiveMembership(this.paymentModel, user._id);
+    if (current && current.planId === plan._id.toString()) {
+      throw new HttpException('You already have this membership plan', 400);
+    }
 
     let finalPrice = plan.price;
     let discountAmount = 0;
@@ -336,23 +338,30 @@ export class PaymentService {
     const baseUrl = config.frontendUrl.replace(/\/+$/, '');
     const unitAmountCents = Math.round(finalPrice * 100);
 
+    const metadata = {
+      userId: user._id.toString(),
+      membershipPlanId: plan._id.toString(),
+      paymentType: 'membership',
+      couponCode: couponCode ? couponCode.trim().toUpperCase() : '',
+      discountAmount: discountAmount.toString(),
+      // Subscription being replaced (cancelled once the new one is paid).
+      replacesPaymentId: current?.paymentId ?? '',
+    };
+
+    // Recurring membership: Stripe bills monthly or yearly until cancelled.
     const session = await stripe.checkout.sessions.create({
-      mode: 'payment',
+      mode: 'subscription',
       customer_email: user.email,
       success_url: `${baseUrl}/membership/success?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${baseUrl}/membership?checkout=cancelled`,
-      metadata: {
-        userId: user._id.toString(),
-        membershipPlanId: plan._id.toString(),
-        paymentType: 'membership',
-        couponCode: couponCode ? couponCode.trim().toUpperCase() : '',
-        discountAmount: discountAmount.toString(),
-      },
+      metadata,
+      subscription_data: { metadata },
       line_items: [{
         quantity: 1,
         price_data: {
           currency: 'gbp',
           unit_amount: unitAmountCents,
+          recurring: { interval: stripeIntervalFor(plan.duration) },
           product_data: {
             name: `${plan.title}${appliedCoupon ? ` (Coupon: ${appliedCoupon.couponCode})` : ''}`,
             description: plan.content || undefined,
@@ -384,5 +393,28 @@ export class PaymentService {
       finalPrice,
       discountAmount,
     };
+  }
+
+  /**
+   * Cancel the user's recurring membership at the end of the paid period.
+   * They keep access until then; Stripe stops billing.
+   */
+  async cancelMembership(userId: string) {
+    const current = await findActiveMembership(this.paymentModel, userId);
+    if (!current) throw new HttpException('You do not have an active membership', 404);
+
+    const payment = await this.paymentModel.findById(current.paymentId);
+    if (!payment) throw new HttpException('Membership payment not found', 404);
+
+    if (payment.stripeSubscriptionId) {
+      const stripe = this.getStripeClient();
+      await stripe.subscriptions.update(payment.stripeSubscriptionId, {
+        cancel_at_period_end: true,
+      });
+    }
+    payment.cancelAtPeriodEnd = true;
+    await payment.save();
+
+    return { ...current, cancelAtPeriodEnd: true };
   }
 }

@@ -1,4 +1,6 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { Payment, PaymentDocument } from '../payment/entities/payment.entity';
+import { findActiveMembership } from '../../helpers/membership';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { IFilterParams } from 'src/app/helpers/pick';
@@ -30,6 +32,8 @@ export class JobService {
     private readonly jobAuditLogModel: Model<JobAuditLogDocument>,
     @InjectModel(Entitlement.name)
     private readonly entitlementModel: Model<EntitlementDocument>,
+    @InjectModel(Payment.name)
+    private readonly paymentModel: Model<PaymentDocument>,
   ) {}
 
   async saveJob(carerUserId: string, jobId: string) {
@@ -152,11 +156,90 @@ export class JobService {
       );
     }
 
+    // Membership limit: plans can cap job posts per billing period.
+    const allowance = await this.getJobPostingAllowance(organizationUserId);
+    if (!allowance.canPost) {
+      throw new HttpException(allowance.reason, HttpStatus.FORBIDDEN);
+    }
+
     job.status = 'pending_approval';
     job.isPublished = false;
     await job.save();
 
+    // Used a credit from a job-posting package (beyond the plan allowance).
+    if (allowance.useEntitlementId) {
+      await this.entitlementModel.updateOne(
+        { _id: allowance.useEntitlementId },
+        { $inc: { usageCount: 1 } },
+      );
+    }
+
     return job;
+  }
+
+  /**
+   * How many jobs this organisation can still submit.
+   * - Active membership with jobPostLimit: that many per billing period.
+   * - Membership without a limit: unlimited.
+   * - No membership: FREE_JOB_POST_LIMIT per month (unset = unlimited, so
+   *   nothing is blocked until the business sets a value).
+   * Job-posting packages (entitlements) add extra posts on top.
+   */
+  async getJobPostingAllowance(organizationUserId: string) {
+    const membership = await findActiveMembership(this.paymentModel, organizationUserId);
+
+    const freeLimitEnv = process.env.FREE_JOB_POST_LIMIT;
+    const freeLimit =
+      freeLimitEnv !== undefined && freeLimitEnv !== '' && !Number.isNaN(Number(freeLimitEnv))
+        ? Number(freeLimitEnv)
+        : null;
+
+    const limit = membership ? membership.jobPostLimit : freeLimit;
+    const periodStart = membership
+      ? membership.periodStart
+      : new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+
+    const used = await this.jobModel.countDocuments({
+      organizationUserId,
+      status: { $in: ['pending_approval', 'published', 'approved', 'closed'] },
+      updatedAt: { $gte: periodStart },
+    });
+
+    const base = {
+      planTitle: membership?.title ?? null,
+      limit,
+      used,
+      periodStart,
+      renewsAt: membership?.renewsAt ?? null,
+    };
+
+    if (limit === null || used < limit) {
+      return { ...base, canPost: true, remaining: limit === null ? null : limit - used, useEntitlementId: undefined as string | undefined, reason: '' };
+    }
+
+    // Plan allowance used up: fall back to a job-posting package credit.
+    const credit = await this.entitlementModel
+      .find({ user: organizationUserId, status: 'active', endDate: { $gt: new Date() } })
+      .populate('package')
+      .lean();
+    const usable = (credit as any[]).find(
+      (e) =>
+        ['job_posting', 'membership'].includes(e.package?.type) &&
+        (!e.usageLimit || e.usageCount < e.usageLimit),
+    );
+    if (usable) {
+      return { ...base, canPost: true, remaining: 0, useEntitlementId: String(usable._id), reason: '' };
+    }
+
+    return {
+      ...base,
+      canPost: false,
+      remaining: 0,
+      useEntitlementId: undefined as string | undefined,
+      reason: membership
+        ? `Your ${membership.title} plan includes ${limit} job post${limit === 1 ? '' : 's'} per period and you have used them. Upgrade your membership to post more, or submit it after your plan renews.`
+        : `Free accounts can post ${limit} job${limit === 1 ? '' : 's'} a month. Choose a membership plan to post more.`,
+    };
   }
 
   async closeJob(jobId: string, organizationUserId: string) {

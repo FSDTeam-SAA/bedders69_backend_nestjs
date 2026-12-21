@@ -5,15 +5,23 @@ import {
   ArrayMinSize,
   IsArray,
   IsEmail,
+  IsIn,
   IsEnum,
   IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
   IsUrl,
+  Matches,
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import {
+  CQC_NUMBER_MESSAGE,
+  CQC_NUMBER_PATTERN,
+  normalizeCqcNumber,
+  ORGANIZATION_TYPES,
+} from '../../../helpers/cqc';
 
 const parseStringArray = (value: unknown): unknown => {
   if (Array.isArray(value)) {
@@ -117,6 +125,19 @@ export class CreateCompanyDto {
   @IsNotEmpty()
   registerNumber!: string;
 
+  @ApiPropertyOptional({ example: '1-101234567' })
+  @Transform(({ value }) => normalizeCqcNumber(value) || undefined)
+  @IsOptional()
+  @Matches(CQC_NUMBER_PATTERN, { message: CQC_NUMBER_MESSAGE })
+  cqcRegistrationNumber?: string;
+
+  @ApiPropertyOptional({ enum: ORGANIZATION_TYPES, example: 'care_home' })
+  @IsOptional()
+  @IsIn([...ORGANIZATION_TYPES], {
+    message: `organizationType must be one of: ${ORGANIZATION_TYPES.join(', ')}`,
+  })
+  organizationType?: string;
+
   @ApiPropertyOptional({ example: 'https://example.com' })
   @IsUrl()
   @IsOptional()
@@ -179,12 +200,16 @@ export class CreateCompanyDto {
   @IsOptional()
   tradingName?: string;
 
-  @ApiPropertyOptional({ example: 'Sunrise Care Group provides compassionate care...' })
+  @ApiPropertyOptional({
+    example: 'Sunrise Care Group provides compassionate care...',
+  })
   @IsString()
   @IsOptional()
   about?: string;
 
-  @ApiPropertyOptional({ example: 'Mon–Fri 7am–6pm · Sat 8am–2pm · Emergency 24/7' })
+  @ApiPropertyOptional({
+    example: 'Mon–Fri 7am–6pm · Sat 8am–2pm · Emergency 24/7',
+  })
   @IsString()
   @IsOptional()
   serviceHours?: string;

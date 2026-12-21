@@ -103,6 +103,17 @@ export class JobController {
     return { message: 'Job closed successfully', data: result };
   }
 
+  @Get('my-job-allowance')
+  @ApiBearerAuth('access-token')
+  @UseGuards(
+    AuthGuard('care_company', 'agency', 'supplier', 'service_provider'),
+  )
+  @ApiOperation({ summary: 'How many jobs I can still post on my membership' })
+  async getMyJobAllowance(@Req() req: Request) {
+    const result = await this.jobService.getJobPostingAllowance(req.user!.id);
+    return { message: 'Job posting allowance retrieved', data: result };
+  }
+
   @Get('get-my-jobs')
   @Get('/care-company/jobs')
   @ApiBearerAuth('access-token')

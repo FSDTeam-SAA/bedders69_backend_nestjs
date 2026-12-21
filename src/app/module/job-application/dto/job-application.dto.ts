@@ -8,6 +8,20 @@ export class ApplyToJobDto {
   @IsOptional()
   @IsString()
   coverLetter?: string;
+
+  @ApiPropertyOptional({ example: '£12.50 per hour' })
+  @IsOptional()
+  @IsString()
+  expectedSalary?: string;
+
+  @ApiPropertyOptional({ example: '2026-01-15' })
+  @IsOptional()
+  @IsString()
+  availableFrom?: string;
+
+  @ApiPropertyOptional({ type: 'string', format: 'binary', description: 'CV (PDF, Word or image)' })
+  @IsOptional()
+  cv?: unknown;
 }
 
 export class AdminJobActionDto {

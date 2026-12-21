@@ -34,7 +34,7 @@ export class Payment {
 
   @Prop({
     type: String,
-    enum: ['pending', 'completed', 'failed', 'refunded'],
+    enum: ['pending', 'completed', 'failed', 'refunded', 'cancelled'],
     default: 'pending',
   })
   status!: string;
@@ -44,6 +44,14 @@ export class Payment {
 
   @Prop()
   expiryDate?: Date;
+
+  /** Stripe subscription behind a recurring membership. */
+  @Prop({ index: true })
+  stripeSubscriptionId?: string;
+
+  /** The member cancelled; access continues until expiryDate. */
+  @Prop({ default: false })
+  cancelAtPeriodEnd?: boolean;
 }
 
 export const PaymentSchema = SchemaFactory.createForClass(Payment);

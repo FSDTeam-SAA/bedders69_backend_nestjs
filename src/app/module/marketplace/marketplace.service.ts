@@ -324,7 +324,7 @@ export class MarketplaceService {
       description: p.description,
       category: (p.categoryId as any)?.name || '',
       price: p.price,
-      currency: 'USD', // default, adjust if you have currency field
+      currency: 'GBP', // UK marketplace: prices are in pounds
       city: p.city || '',
       postCode: p.postCode || '',
       photos: p.photo || [],

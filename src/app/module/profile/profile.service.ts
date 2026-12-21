@@ -1,9 +1,22 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { storeDocument } from '../../helpers/documentUpload';
+import { fileUpload } from '../../helpers/fileUploder';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import paginationHelper, { IOptions } from 'src/app/helpers/pagenation';
 import { IFilterParams } from 'src/app/helpers/pick';
+import {
+  GeoPoint,
+  geocodePostcode,
+  looksLikeUkPostcode,
+  metersToMiles,
+  normalizePostcode,
+} from 'src/app/helpers/postcodeGeocoder';
+
+const CARE_COMPANY_PUBLIC_FIELDS =
+  'companyName email phoneNumber address postCode websiteLink logo coverPhoto coverageRegions serviceOffered status profileCompletionStatus createdAt userId cqcRegistrationNumber organizationType about serviceHours founded staffCount cqcRating';
 import { Agency, AgencyDocument } from '../agency/entities/agency.entity';
+import { isOrganizationType } from '../../helpers/cqc';
 import {
   ProductSupplier,
   ProductSupplierDocument,
@@ -246,12 +259,57 @@ export class ProfileService {
     return updatedProfile;
   }
 
+  async addVerificationDocuments(
+    userId: string,
+    files: Express.Multer.File[],
+  ) {
+    if (!files.length) {
+      throw new HttpException('Please choose at least one file', HttpStatus.BAD_REQUEST);
+    }
+    const user = await this.userModel.findById(userId).select('verificationDocuments');
+    if (!user) throw new HttpException('User not found', HttpStatus.NOT_FOUND);
+    if ((user.verificationDocuments?.length || 0) + files.length > 20) {
+      throw new HttpException('You can upload at most 20 documents', HttpStatus.BAD_REQUEST);
+    }
+    const stored = await Promise.all(files.map((file) => storeDocument(file)));
+    const updated = await this.userModel
+      .findByIdAndUpdate(
+        userId,
+        { $push: { verificationDocuments: { $each: stored } } },
+        { new: true },
+      )
+      .select('verificationDocuments')
+      .lean();
+    return updated?.verificationDocuments || [];
+  }
+
+  async getVerificationDocuments(userId: string) {
+    const user = await this.userModel.findById(userId).select('verificationDocuments').lean();
+    return user?.verificationDocuments || [];
+  }
+
+  async removeVerificationDocument(userId: string, documentId: string) {
+    const user = await this.userModel.findById(userId).select('verificationDocuments').lean();
+    const doc = (user?.verificationDocuments as any[] | undefined)?.find(
+      (d) => String(d._id) === documentId,
+    );
+    if (!doc) throw new HttpException('Document not found', HttpStatus.NOT_FOUND);
+    await this.userModel.updateOne(
+      { _id: userId },
+      { $pull: { verificationDocuments: { _id: doc._id } } },
+    );
+    const isImage = String(doc.mimeType || '').startsWith('image/');
+    await fileUpload.deleteFromCloudinary(doc.publicId, isImage ? 'image' : 'raw');
+    return this.getVerificationDocuments(userId);
+  }
+
   async getAdminProfiles(params: IFilterParams, options: IOptions) {
     const { limit, page, skip, sortBy, sortOrder } = paginationHelper(options);
     const whereConditions: Record<string, unknown> = {};
     const { role, status, search } = params;
 
-    if (role) whereConditions.role = role;
+    // Admin and family accounts never need profile approval.
+    whereConditions.role = role ? role : { $nin: ['admin', 'family'] };
     if (status) whereConditions.status = status;
     if (search) {
       whereConditions.$or = ['fullName', 'email', 'city', 'address'].map(
@@ -475,13 +533,45 @@ export class ProfileService {
 
   async searchCareCompanies(params: IFilterParams, options: IOptions) {
     const { limit, page, skip, sortBy, sortOrder } = paginationHelper(options);
+
+    // A postcode (in `postCode`, or typed into `search`) switches the directory
+    // to "nearest first": every approved company is returned, ordered by
+    // distance, with no distance limit.
+    const postcodeQuery = looksLikeUkPostcode(params.postCode)
+      ? params.postCode
+      : looksLikeUkPostcode(params.search)
+        ? params.search
+        : undefined;
+    const origin = postcodeQuery ? await geocodePostcode(postcodeQuery) : null;
+
+    // Optional "Care Company" / "Care Home" / "Nursing Home" filter.
+    // Records created before this field existed count as care companies.
+    const typeFilter: Record<string, unknown> = {};
+    if (isOrganizationType(params.organizationType)) {
+      typeFilter.organizationType =
+        params.organizationType === 'care_company'
+          ? { $in: ['care_company', null] }
+          : params.organizationType;
+    }
+
+    if (origin && postcodeQuery) {
+      return this.searchCareCompaniesByDistance(
+        origin,
+        postcodeQuery,
+        { page, limit, skip },
+        typeFilter,
+      );
+    }
+
     const whereConditions: Record<string, unknown> = {
       ...this.buildSearchConditions(params, [
         'companyName',
         'email',
         'address',
         'postCode',
+        'cqcRegistrationNumber',
       ]),
+      ...typeFilter,
       status: 'approved' as const,
     };
 
@@ -489,9 +579,7 @@ export class ProfileService {
       this.companyModel.countDocuments(whereConditions),
       this.companyModel
         .find(whereConditions)
-        .select(
-          'companyName email phoneNumber address postCode websiteLink logo coverPhoto coverageRegions serviceOffered status profileCompletionStatus createdAt userId',
-        )
+        .select(CARE_COMPANY_PUBLIC_FIELDS)
         .skip(skip)
         .limit(limit)
         .sort({ [sortBy]: sortOrder })
@@ -500,23 +588,110 @@ export class ProfileService {
 
     return {
       meta: { page, limit, total },
-      data: companies.map((company: any) => ({
-        id: company._id,
-        userId: company.userId ? String(company.userId) : undefined,
-        companyName: company.companyName,
-        email: company.email,
-        phoneNumber: company.phoneNumber,
-        address: company.address,
-        postCode: company.postCode,
-        websiteLink: company.websiteLink,
-        logo: company.logo,
-        coverPhoto: company.coverPhoto,
-        coverageRegions: company.coverageRegions || [],
-        serviceOffered: company.serviceOffered || [],
-        status: company.status,
-        profileCompletionStatus: company.profileCompletionStatus,
-        createdAt: company.createdAt,
-      })),
+      data: companies.map((company: any) => this.toPublicCareCompany(company)),
+    };
+  }
+
+  /**
+   * Nearest-first listing. Companies with coordinates come first, sorted by
+   * distance from `origin`; approved companies without a usable postcode follow
+   * at the end (newest first), so nobody is hidden from the directory.
+   */
+  private async searchCareCompaniesByDistance(
+    origin: GeoPoint,
+    postcode: string,
+    { page, limit, skip }: { page: number; limit: number; skip: number },
+    typeFilter: Record<string, unknown> = {},
+  ) {
+    const approved = { status: 'approved', ...typeFilter };
+    const located = {
+      ...approved,
+      'location.coordinates.1': { $exists: true },
+    };
+    const unlocated = {
+      ...approved,
+      'location.coordinates.1': { $exists: false },
+    };
+
+    const [locatedTotal, unlocatedTotal] = await Promise.all([
+      this.companyModel.countDocuments(located),
+      this.companyModel.countDocuments(unlocated),
+    ]);
+
+    let nearby: any[] = [];
+    if (skip < locatedTotal) {
+      nearby = await this.companyModel.aggregate([
+        {
+          $geoNear: {
+            near: origin,
+            distanceField: 'distanceMeters',
+            spherical: true,
+            query: approved,
+            key: 'location',
+          },
+        },
+        { $skip: skip },
+        { $limit: limit },
+      ]);
+    }
+
+    let rest: any[] = [];
+    const remaining = limit - nearby.length;
+    if (remaining > 0 && unlocatedTotal > 0) {
+      rest = await this.companyModel
+        .find(unlocated)
+        .select(CARE_COMPANY_PUBLIC_FIELDS)
+        .sort({ createdAt: -1 })
+        .skip(Math.max(0, skip - locatedTotal))
+        .limit(remaining)
+        .lean();
+    }
+
+    return {
+      meta: {
+        page,
+        limit,
+        total: locatedTotal + unlocatedTotal,
+        sortedBy: 'distance',
+        postcode: normalizePostcode(postcode),
+      },
+      data: [
+        ...nearby.map((company) => ({
+          ...this.toPublicCareCompany(company),
+          distanceMiles: metersToMiles(company.distanceMeters),
+        })),
+        ...rest.map((company) => ({
+          ...this.toPublicCareCompany(company),
+          distanceMiles: null,
+        })),
+      ],
+    };
+  }
+
+  private toPublicCareCompany(company: any) {
+    return {
+      id: company._id,
+      userId: company.userId ? String(company.userId) : undefined,
+      companyName: company.companyName,
+      email: company.email,
+      phoneNumber: company.phoneNumber,
+      address: company.address,
+      postCode: company.postCode,
+      websiteLink: company.websiteLink,
+      logo: company.logo,
+      coverPhoto: company.coverPhoto,
+      coverageRegions: company.coverageRegions || [],
+      serviceOffered: company.serviceOffered || [],
+      organizationType: company.organizationType || 'care_company',
+      cqcRegistrationNumber: company.cqcRegistrationNumber || undefined,
+      about: company.about || undefined,
+      serviceHours: company.serviceHours || undefined,
+      founded: company.founded || undefined,
+      staffCount: company.staffCount || undefined,
+      cqcRating: company.cqcRating || undefined,
+      status: company.status,
+      profileCompletionStatus: company.profileCompletionStatus,
+      createdAt: company.createdAt,
     };
   }
 
@@ -551,6 +726,7 @@ export class ProfileService {
       specificModelTotal = count;
       specificModelResults = items.map((a: any) => ({
         id: a._id,
+        userId: a.userId ? String(a.userId) : undefined,
         organizationName: a.name || 'Agency Name',
         email: a.email,
         phoneNumber: a.phoneNumber || '',
@@ -558,6 +734,8 @@ export class ProfileService {
         city: a.city || a.address || '',
         postCode: a.postCode || '',
         websiteLink: a.website || '',
+        logo: a.logoUrl || undefined,
+        coverPhoto: a.bannerUrl || undefined,
         description: a.discription || '',
         services: a.specialisations || [],
         status: a.status || 'approved',
@@ -821,7 +999,7 @@ export class ProfileService {
       this.careModel
         .find(whereConditions)
         .select(
-          'careName profilePicture phoneNumber email hasDrivingLicense hasVehicle address postCode shifts specialisms yearsOfExperience skills isAvailable professionalSummary profileCompletionStatus createdAt',
+          'careName profilePicture phoneNumber email hasDrivingLicense hasVehicle address postCode shifts specialisms yearsOfExperience skills isAvailable professionalSummary profileCompletionStatus createdAt dbsCertificate',
         )
         .skip(skip)
         .limit(limit)
@@ -835,6 +1013,8 @@ export class ProfileService {
         id: carer._id,
         careName: carer.careName,
         profilePicture: carer.profilePicture,
+        // Only whether a DBS certificate was uploaded; the file itself stays private.
+        hasDbsCertificate: Boolean(carer.dbsCertificate),
         phoneNumber: carer.phoneNumber,
         email: carer.email,
         hasDrivingLicense: carer.hasDrivingLicense,
@@ -950,7 +1130,9 @@ export class ProfileService {
       recentCarers,
       recentUsers,
     ] = await Promise.all([
-      this.userModel.countDocuments({ status: { $ne: 'deleted' as UserStatus } }),
+      this.userModel.countDocuments({
+        status: { $ne: 'deleted' as UserStatus },
+      }),
       this.careModel.countDocuments(),
       this.companyModel.countDocuments({ status: 'approved' }),
       this.organizationProfileModel.countDocuments({
@@ -976,11 +1158,15 @@ export class ProfileService {
         .lean(),
     ]);
 
-    const memberAvatars: Array<{ name: string; image: string; role?: string }> = [];
+    const memberAvatars: Array<{ name: string; image: string; role?: string }> =
+      [];
 
     // Collect carers first
     for (const c of recentCarers) {
-      if (c.profilePicture && !memberAvatars.some((a) => a.image === c.profilePicture)) {
+      if (
+        c.profilePicture &&
+        !memberAvatars.some((a) => a.image === c.profilePicture)
+      ) {
         memberAvatars.push({
           name: (c as any).careName || 'Carer',
           image: c.profilePicture,
@@ -993,7 +1179,10 @@ export class ProfileService {
     // Then other users if needed
     for (const u of recentUsers) {
       if (memberAvatars.length >= 6) break;
-      if (u.profilePicture && !memberAvatars.some((a) => a.image === u.profilePicture)) {
+      if (
+        u.profilePicture &&
+        !memberAvatars.some((a) => a.image === u.profilePicture)
+      ) {
         memberAvatars.push({
           name: (u as any).fullName || 'Member',
           image: u.profilePicture,

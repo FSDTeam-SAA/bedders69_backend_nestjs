@@ -16,11 +16,13 @@ import {
 import { NotificationModule } from '../notification/notification.module';
 import { MembershipPlan, MembershipPlanSchema } from '../membership-plan/entities/membership-plan.entity';
 import { CouponModule } from '../coupon/coupon.module';
+import { OrderModule } from '../order/order.module';
 
 @Module({
   imports: [
     NotificationModule,
     CouponModule,
+    OrderModule,
     MongooseModule.forFeature([
       { name: User.name, schema: UserSchema },
       { name: Payment.name, schema: PaymentSchema },

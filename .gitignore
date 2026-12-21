@@ -67,6 +67,7 @@ gstack_skill_cheatsheet.md
 config.bat
 
 # local env files (secrets)
-.env
-.env.*
 !.env.example
+
+# Demo login credentials (created by scripts/seed-demo-accounts.js)
+DEMO_ACCOUNTS.md

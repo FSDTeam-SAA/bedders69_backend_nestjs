@@ -106,6 +106,29 @@ export class User {
 
   @Prop()
   stripeAccountId!: string;
+
+  /** Registration / verification papers uploaded for admin review. */
+  @Prop({
+    type: [
+      {
+        name: String,
+        url: String,
+        publicId: String,
+        mimeType: String,
+        size: Number,
+        uploadedAt: Date,
+      },
+    ],
+    default: [],
+  })
+  verificationDocuments?: {
+    name: string;
+    url: string;
+    publicId: string;
+    mimeType: string;
+    size: number;
+    uploadedAt: Date;
+  }[];
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);

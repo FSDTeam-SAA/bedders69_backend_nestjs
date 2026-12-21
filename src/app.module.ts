@@ -33,6 +33,7 @@ import { ServiceProviderModule } from './app/module/service-provider/service-pro
 import { ProductSupplierModule } from './app/module/product-supplier/product-supplier.module';
 import { BannerModule } from './app/module/banner/banner.module';
 import { CareSkillModule } from './app/module/care-skill/care-skill.module';
+import { OrderModule } from './app/module/order/order.module';
 
 @Module({
   imports: [
@@ -45,6 +46,7 @@ import { CareSkillModule } from './app/module/care-skill/care-skill.module';
     SubscribeModule,
     PaymentModule,
     WebhookModule,
+    OrderModule,
     FamilyModule,
     CompanyModule,
     MembershipPlanModule,

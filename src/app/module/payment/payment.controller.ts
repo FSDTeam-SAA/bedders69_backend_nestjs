@@ -82,6 +82,16 @@ export class PaymentController {
     };
   }
 
+  @Post('membership/cancel')
+  @ApiOperation({ summary: 'Cancel my membership at the end of the paid period' })
+  @ApiBearerAuth('access-token')
+  @UseGuards(AuthGuard(...USER_ROLES))
+  @HttpCode(HttpStatus.OK)
+  async cancelMembership(@Req() req: Request) {
+    const result = await this.paymentService.cancelMembership(req.user!.id);
+    return { message: 'Your membership will end at the close of the current period', data: result };
+  }
+
   @Post('create-membership-checkout/:membershipPlanId')
   @ApiOperation({ summary: 'Create a Stripe Checkout session for a membership plan' })
   @ApiBearerAuth('access-token')

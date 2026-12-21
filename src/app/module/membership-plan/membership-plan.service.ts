@@ -1,6 +1,8 @@
 import { HttpException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
+import { Payment, PaymentDocument } from '../payment/entities/payment.entity';
+import { findActiveMembership } from '../../helpers/membership';
 import { CreateMembershipPlanDto } from './dto/create-membership-plan.dto';
 import { UpdateMembershipPlanDto } from './dto/update-membership-plan.dto';
 import {
@@ -13,6 +15,8 @@ export class MembershipPlanService {
   constructor(
     @InjectModel(MembershipPlan.name)
     private readonly membershipPlanModel: Model<MembershipPlanDocument>,
+    @InjectModel(Payment.name)
+    private readonly paymentModel: Model<PaymentDocument>,
   ) {}
 
   async create(createMembershipPlanDto: CreateMembershipPlanDto) {
@@ -35,8 +39,23 @@ export class MembershipPlanService {
     return this.membershipPlanModel.create(createMembershipPlanDto);
   }
 
-  async findAll() {
-    return this.membershipPlanModel.find().sort({ createdAt: -1 });
+  /**
+   * Plans for an account type (plus plans for 'all'). The member list is
+   * never returned — it is private.
+   */
+  async findAll(audience?: string) {
+    const filter = audience
+      ? { $or: [{ audience }, { audience: 'all' }, { audience: { $exists: false } }] }
+      : {};
+    return this.membershipPlanModel
+      .find(filter)
+      .select('-members')
+      .sort({ price: 1 });
+  }
+
+  /** The signed-in user's current membership, or null. */
+  async getMyMembership(userId: string) {
+    return findActiveMembership(this.paymentModel, userId);
   }
 
   async update(id: string, updateMembershipPlanDto: UpdateMembershipPlanDto) {
